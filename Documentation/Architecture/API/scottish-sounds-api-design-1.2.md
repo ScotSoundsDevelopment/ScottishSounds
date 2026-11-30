@@ -1,11 +1,11 @@
 **Scottish Sounds**  
-**API Design 1.1**  
+**API Design 1.2**  
 Bruce Gray & Sergio Eneide  
-12/11/2026
+30/11/2026
 
 **1. Scope**
 
-This covers the API for the MVP in the SRS v1.1. The MVP has no user accounts, so there's no login. The API is a Node.js + TypeScript app on Google Cloud Run. It reads exercises from Firestore and gives the frontend links to recordings stored in a private Cloud Storage bucket (a bucket is just a folder in the cloud that holds files). The API, Firestore and Cloud Storage are all hosted in London (europe-west2) on Google Cloud.
+This covers the API for the MVP in the SRS v1.1. The MVP has no user accounts, so there's no login. The API is a Node.js + TypeScript app on Azure App Service. It reads exercises from Azure Cosmos DB and gives the frontend links to recordings stored in a private Blob Storage container. The API, Cosmos DB and Blob Storage are all hosted in Belgium Central on Azure.
 
 **2. Shared Rules**
 
@@ -30,25 +30,25 @@ These are suggestions for both halves to follow:
 **Example response:**
 
 ```json
-{ "url": "https://storage.googleapis.com/...", "mimeType": "video/mp4", "expiresAt": "2026-11-04T17:30:00Z" }
+{ "url": "https://<storage-account>.blob.core.windows.net/...", "mimeType": "video/mp4", "expiresAt": "2026-11-04T17:30:00Z" }
 ```
 
 **How it works (Sequence Diagram)**
 
 ![Sequence diagram](api-sequence-diagram.png)
 
-The bucket is private, so the API creates a signed URL that only works for about 10 minutes. The browser then plays the file straight from Cloud Storage, so large files don't go through the API. If the link runs out, the frontend just asks for a new one.
+The container is private, so the API creates a SAS URL (Shared Access Signature, Azure's version of a signed URL) that only works for about 10 minutes. The browser then plays the file straight from Blob Storage, so large files don't go through the API. If the link runs out, the frontend just asks for a new one.
 
 **Storage adapter**
 
-Only one class in the API talks to Cloud Storage. The rest of the code calls this class, so if we ever change storage provider we only need to change that one class. This is the Adapter design pattern.
+Only one class in the API talks to Blob Storage. The rest of the code calls this class, so if we ever change storage provider we only need to change that one class. This is the Adapter design pattern.
 
 **Security**
 
-- The bucket is private and links expire, so recordings can't be shared or scraped with permanent links
+- The container is private and links expire, so recordings can't be shared or scraped with permanent links
 - The browser only sends an exercise ID, never a file path, so users can't request other files
 - If a speaker withdraws consent, their files are deleted and any old links stop working (Risk Register RH-2)
-- The API uses its Cloud Run service account with read-only access and no key files, so there are no keys to leak (RH-8)
+- The API uses its App Service managed identity with read-only access and no key files, so there are no keys to leak (RH-8)
 - Rate limiting stops people spamming requests and running up costs
 
 **4. Exercises & Answer Checking**
@@ -68,7 +68,7 @@ The frontend sends the student's answer:
 
 `{ "answer": "lɔk" }`
 
-The API compares it with the correct answer stored in Firestore, character by character, and sends back which ones are right. Here the correct answer is /lɔx/, so the final character is marked wrong:
+The API compares it with the correct answer stored in Cosmos DB, character by character, and sends back which ones are right. Here the correct answer is /lɔx/, so the final character is marked wrong:
 
 `{ "correct": false, "correctCount": 2, "totalCount": 3, "characters": [ { "char": "l", "correct": true }, { "char": "ɔ", "correct": true }, { "char": "k", "correct": false } ] }`
 
@@ -88,17 +88,17 @@ The frontend already has the list of exercises from the first route, so it just 
 
 **5. Monitoring & Logging**
 
-Cloud Run tracks API calls automatically, so we don't need to build our own tracking:
+App Service and Azure Monitor track API calls, so we don't need to build our own tracking:
 
-- **Request logs:** every request to the API is logged in Google Cloud Logging, including the route, the status code, how long the response took, and the user's IP address.
-- **Metrics:** Cloud Monitoring shows graphs of request count and response times for the API. These are built in, with no extra setup and no charge on Cloud Run.
-- **Uptime checks:** Cloud Monitoring can call `/health` regularly and send an alert (e.g. an email) if it fails. This gives us the monitoring data needed to verify NFR-04 (99% monthly uptime).
-- **Our own logs:** the API can also write its own messages, e.g. when a signed URL couldn't be created. Anything it prints is sent to Cloud Logging automatically, which helps with debugging and testing.
+- **Request logs:** App Service HTTP logs record every request to the API, including the route, the status code, how long the response took, and the user's IP address. These are off by default, so they need turning on and sending to a Log Analytics workspace.
+- **Metrics:** Azure Monitor shows graphs of request count and response times for the API. These are built into App Service, with no extra setup.
+- **Uptime checks:** App Service's Health check can call `/health` every minute, and Azure Monitor can send an alert (e.g. an email) if it fails. This gives us the monitoring data needed to verify NFR-04 (99% monthly uptime).
+- **Our own logs:** the API can also write its own messages, e.g. when a SAS URL couldn't be created. Anything it prints is saved in App Service's application logs, which helps with debugging and testing.
 
 **Privacy:** request logs include IP addresses, which count as personal data under UK GDPR. So:
 
-- **Retention:** Cloud Logging keeps logs for 30 days by default, and this can be shortened.
-- **Location:** logs aren't stored in London by default, so the API's logs should go to a log bucket in europe-west2 to stay in London with the rest of the system.
+- **Retention:** Log Analytics keeps logs for 30 days by default.
+- **Location:** the Log Analytics workspace should be created in Belgium Central, so the logs stay in the same region as the rest of the system.
 
 Tracking students' answers is out of scope for the MVP, as there are no user accounts, but it could be considered once accounts are added.
 
@@ -108,9 +108,11 @@ OpenAPI is a standard way of describing an API in a YAML or JSON file, which too
 
 **7. References**
 
-Google Cloud (n.d.) *Logging and viewing logs in Cloud Run* \[online\]. Available from <https://docs.cloud.google.com/run/docs/logging> \[10th Nov 2026\]
+Microsoft (n.d.) *Enable diagnostics logging for apps in Azure App Service* \[online\]. Available from <https://learn.microsoft.com/en-us/azure/app-service/troubleshoot-diagnostic-logs> \[30th Nov 2026\]
 
-Google Cloud (n.d.) *Monitoring Cloud Run* \[online\]. Available from <https://docs.cloud.google.com/run/docs/monitoring> \[10th Nov 2026\]
+Microsoft (n.d.) *Manage data retention in a Log Analytics workspace* \[online\]. Available from <https://learn.microsoft.com/en-us/azure/azure-monitor/logs/data-retention-configure> \[30th Nov 2026\]
+
+Microsoft (n.d.) *Monitor App Service instances by using Health check* \[online\]. Available from <https://learn.microsoft.com/en-us/azure/app-service/monitor-instances-health-check> \[30th Nov 2026\]
 
 OpenAPI Initiative (n.d.) *What is OpenAPI?* \[online\]. Available from <https://www.openapis.org/what-is-openapi> \[4th Nov 2026\]
 
